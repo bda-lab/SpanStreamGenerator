@@ -1,0 +1,134 @@
+1. True Containment (Nested Events)
+Query: Find cases where a tower connection starts and ends completely within a user call session.
+
+SELECT c.UniqueID AS CallID, t.Tower, t.StartTimestamp, t.EndTimestamp
+FROM CallRecords c
+JOIN TowerSignals t ON c.UniqueID = t.UniqueID
+WHERE t.StartTimestamp >= c.StartTime
+  AND t.EndTimestamp <= c.EndTime;
+
+
+2. Partial Overlap (No Containment)
+Query: Return tower connections that overlap with a call session but are not fully contained within.
+
+SELECT c.UniqueID AS CallID, t.Tower, t.StartTimestamp, t.EndTimestamp
+FROM CallRecords c
+JOIN TowerSignals t ON c.UniqueID = t.UniqueID
+WHERE t.StartTimestamp < c.EndTime
+  AND t.EndTimestamp > c.StartTime
+  AND NOT (t.StartTimestamp >= c.StartTime AND t.EndTimestamp <= c.EndTime);
+
+
+3. Event Count in Time Windows (Sliding Window of 5 Minutes)
+Query: Count how many calls were active in each 5-minute (300,000 ms) time window.
+
+SELECT
+  FLOOR(StartTime / 300000) AS WindowID,
+  COUNT(*) AS ActiveCalls
+FROM CallRecords
+GROUP BY WindowID
+ORDER BY WindowID;
+
+
+4. Users Active in Parallel Sessions
+Query: Detect users having overlapping call sessions (multi-call behavior).
+
+SELECT a.CallingParty, a.StartTime AS Call1Start, a.EndTime AS Call1End,
+       b.StartTime AS Call2Start, b.EndTime AS Call2End
+FROM CallRecords a
+JOIN CallRecords b ON a.CallingParty = b.CallingParty AND a.UniqueID <> b.UniqueID
+WHERE a.StartTime < b.EndTime AND a.EndTime > b.StartTime;
+
+
+5. Time-Bucketed Resource Load (Per 10-Minute Tower Load)
+Query: Find how many call segments were active per tower in each 10-minute window.
+
+SELECT
+  Tower,
+  FLOOR(StartTimestamp / 600000) AS TimeWindow,
+  COUNT(*) AS Connections
+FROM TowerSignals
+GROUP BY Tower, TimeWindow
+ORDER BY TimeWindow;
+
+
+6. Detect high mobility (tower switching behavior) per user in a 30-minute window.
+Query: Users Who Switched Towers More Than X Times in a Window
+
+SELECT
+    UserID,
+    window_start,
+    COUNT(DISTINCT Tower) AS distinct_towers
+FROM (
+    SELECT
+        UserID,
+        Tower,
+        StartTimestamp,
+        DATE_SUB(StartTimestamp, INTERVAL MINUTE(StartTimestamp) % 30 MINUTE) AS window_start
+    FROM TowerSignals
+) AS windowed_data
+GROUP BY UserID, window_start
+HAVING COUNT(DISTINCT Tower) > X;
+
+
+7. Top Users by Call Duration in Sliding Window
+Query: Find top 5 users with highest total call duration per hour (sliding every 15 minutes).
+
+WITH time_windows AS (
+    SELECT 
+        MIN(StartTime) AS window_start,
+        ADDTIME(MIN(StartTime), '01:00:00') AS window_end
+    FROM CallRecords
+    GROUP BY UNIX_TIMESTAMP(StartTime) DIV (15 * 60)
+),
+user_durations AS (
+    SELECT
+        tw.window_start,
+        cr.CallingParty,
+        SUM(cr.Duration) AS total_duration
+    FROM time_windows tw
+    JOIN CallRecords cr
+        ON cr.StartTime >= tw.window_start AND cr.StartTime < tw.window_end
+    GROUP BY tw.window_start, cr.CallingParty
+),
+ranked_users AS (
+    SELECT *,
+           ROW_NUMBER() OVER (PARTITION BY window_start ORDER BY total_duration DESC) AS rank
+    FROM user_durations
+)
+SELECT *
+FROM ranked_users
+WHERE rank <= 5;
+
+
+8. Idle Windows Between Events (Gaps > 15 Minutes)
+Query: Find idle periods (in milliseconds) over 15 minutes (900,000 ms) for a user.
+
+SELECT a.CallingParty, a.EndTime AS PrevEnd, b.StartTime AS NextStart,
+       b.StartTime - a.EndTime AS IdleGap
+FROM CallRecords a
+JOIN CallRecords b ON a.CallingParty = b.CallingParty
+WHERE b.StartTime > a.EndTime
+  AND b.StartTime - a.EndTime > 900000;
+
+
+9. Back-to-Back Sessions (Short Gap Detection)
+Query: Find users who made another call within 10 seconds (10,000 ms) of ending the previous one.
+
+SELECT a.CallingParty, a.StartTime AS FirstCallStart, a.EndTime AS FirstCallEnd,
+       b.StartTime AS NextCallStart
+FROM CallRecords a
+JOIN CallRecords b ON a.CallingParty = b.CallingParty
+WHERE b.StartTime > a.EndTime
+  AND b.StartTime - a.EndTime <= 10000;
+
+
+10. Gap Duration Between Sessions
+Query: Calculate time gap between consecutive calls of same user.
+
+SELECT a.CallingParty, a.EndTime AS PrevCallEnd, b.StartTime AS NextCallStart,
+       b.StartTime - a.EndTime AS GapDuration
+FROM CallRecords a
+JOIN CallRecords b ON a.CallingParty = b.CallingParty
+WHERE b.StartTime > a.EndTime
+ORDER BY a.CallingParty, a.EndTime;
