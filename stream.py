@@ -142,7 +142,8 @@ def main():
         mono_writer = csv.writer(mono_file)
         mono_writer.writerow(["Unique ID", "Tower", "Start Timestamp", "End Timestamp"])
         bi_writer = csv.writer(bi_file)
-        bi_writer.writerow(["Unique ID", "Calling Party", "Called Party", "Start Time", "End Time", "Duration (sec)", "Disposition", "IMEI"])
+        bi_writer.writerow(["Unique ID", "Event Type", "Calling Party", "Called Party", "Timestamp", "Disposition", "IMEI"])
+
 
         for i in range(iterations):
             save_iteration_data(mono_writer, bi_writer, i + 1, throughput, current_time + i, threshold)
