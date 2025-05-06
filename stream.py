@@ -146,7 +146,8 @@ def main():
 
         for i in range(iterations):
             save_iteration_data(mono_writer, bi_writer, i + 1, throughput, current_time + i, threshold)
-            print(f"Iteration {i + 1} data saved.")
+            print(".", end='', flush=True)
+    print()
 
 if __name__ == "__main__":
     main()
