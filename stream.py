@@ -11,6 +11,7 @@ MAX_EVENTS = 1000
 # Bi-signal: a spanning event is represented by 2 point-based events (START and STOP)
 BI_SIGNAL_FILE = "bi_signal.csv"
 MONO_SIGNAL_FILE = "mono_signal.csv"
+TOWER_SIGNAL_FILE = "tower_signal.csv"
 DISPOSITIONS = ["connected", "busy", "failed", "connected"]
 
 
@@ -36,7 +37,7 @@ def normal_distribution_call_duration(threshold):
             return int(value)
 
 
-def save_mono_signal(mono_writer, unique_id, tower, start_timestamp, end_timestamp):
+def save_tower_signal(mono_writer, unique_id, tower, start_timestamp, end_timestamp):
     mono_writer.writerow([unique_id, tower, start_timestamp, end_timestamp])
 
 
@@ -51,7 +52,7 @@ def add_time(timestamp, interval_seconds):
     return dt.strftime("%Y%m%d%H%M%S") + f"{ms:03d}"
 
 
-def generate_mono_signal_data(mono_writer, data):
+def generate_tower_signal(mono_writer, data):
     # ??? call_duration is used to determine the number of towers
     num_towers = get_random(1, min(data["call_duration"], 10) if data["call_duration"] > 0 else 1)
     intervals = []
@@ -70,9 +71,21 @@ def generate_mono_signal_data(mono_writer, data):
     for i in range(num_towers):
         tower = f"T{get_random(1, 10)}"
         end = add_time(data["start_timestamp"], intervals[i])
-        save_mono_signal(mono_writer, data["unique_id"], tower, cur_start, end)
+        save_tower_signal(mono_writer, data["unique_id"], tower, cur_start, end)
         cur_start = end
 
+
+def save_mono_signal(mono_writer, data):
+    # mono_writer.writerow(["unique id", "start_ts", "end_ts", "caller", "callee", "disposition", "imei"])
+    mono_writer.writerow([
+        data["unique_id"],
+        data["start_timestamp"],
+        data["end_timestamp"],
+        data["calling_party"],
+        data["called_party"],
+        data["disposition"],
+        data["imei"]
+])
 
 def save_bi_signal(bi_writer, data):
     def write_bi_event(event_type):
@@ -85,7 +98,7 @@ def save_bi_signal(bi_writer, data):
     write_bi_event(0)
     write_bi_event(1)
 
-def save_iteration_data(mono_writer, bi_writer, iteration, throughput, base_time, threshold):
+def save_iteration_data(mono_writer, bi_writer, tower_writer, iteration, throughput, base_time, threshold):
     # An iteration is taking place in 1 second
     records = []
 
@@ -119,7 +132,8 @@ def save_iteration_data(mono_writer, bi_writer, iteration, throughput, base_time
 
     for i, data in enumerate(records):
         save_bi_signal(bi_writer, data)
-        generate_mono_signal_data(mono_writer, data)
+        save_mono_signal(mono_writer, data)
+        generate_tower_signal(tower_writer, data)
 
 def main():
     parser = argparse.ArgumentParser(description="Simulate call signal data and save to CSV.")
@@ -138,15 +152,20 @@ def main():
 
     current_time = int(time.time())
 
-    with open(MONO_SIGNAL_FILE, 'w') as mono_file, open(BI_SIGNAL_FILE, 'w') as bi_file:
+    with (open(MONO_SIGNAL_FILE, 'w') as mono_file,
+          open(BI_SIGNAL_FILE, 'w') as bi_file,
+          open(TOWER_SIGNAL_FILE, 'w') as tower_file):
+        tower_writer = csv.writer(tower_file)
+        tower_writer.writerow(["unique_id", "tower", "start_ts", "end_ts"])
         mono_writer = csv.writer(mono_file)
-        mono_writer.writerow(["Unique ID", "Tower", "Start Timestamp", "End Timestamp"])
+        mono_writer.writerow(["unique id", "start_ts", "end_ts", "caller", "callee", "disposition", "imei"])
         bi_writer = csv.writer(bi_file)
-        bi_writer.writerow(["Unique ID", "Event Type", "Calling Party", "Called Party", "Timestamp", "Disposition", "IMEI"])
+        bi_writer.writerow(["unique_id", "event_type", "caller", "callee", "timestamp", "disposition", "imei"])
 
 
         for i in range(iterations):
-            save_iteration_data(mono_writer, bi_writer, i + 1, throughput, current_time + i, threshold)
+            save_iteration_data(mono_writer, bi_writer, tower_writer,
+                                i + 1, throughput, current_time + i, threshold)
             print(".", end='', flush=True)
     print()
 
